@@ -18,9 +18,11 @@ This application periodically downloads weather data from the Jericho Sailing Ce
 
 ## Usage
 
-1.  **Install dependencies:**
+1.  **Setup the project and install dependencies:**
 
     ```bash
+    uv venv
+    source .venv/bin/activate # On Windows, use `.venv\Scripts\activate`
     uv pip install -e .
     ```
 
