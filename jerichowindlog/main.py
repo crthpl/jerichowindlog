@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
 import pandas as pd
 from jerichowindlog.downloader import update_data
 import matplotlib
@@ -22,6 +23,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 
+app.mount("/static", StaticFiles(directory="jerichowindlog/static"), name="static")
+
 
 def get_weather_data():
     """Reads the weather data from the CSV file."""
@@ -34,69 +37,52 @@ def get_weather_data():
 @app.get("/", response_class=HTMLResponse)
 async def get_root():
     """Returns the HTML page with the data and plots."""
-    # Initial data for plots (e.g., last 24 hours)
-    end_time = datetime.now()
-    start_time = end_time - timedelta(hours=24) # Use hours for consistency
-    
-    df = get_weather_data()
-    df_filtered = df.loc[start_time:end_time]
-
-    wind_speed_plot = generate_plot(df_filtered, 'wind_speed', 'Wind Speed (knots)')
-    wind_dir_plot = generate_plot(df_filtered, 'wind_dir_degrees', 'Wind Direction (Degrees)')
-    high_speed_plot = generate_plot(df_filtered, 'high_speed', 'High Speed (knots)')
+    # Initial data for plots (e.g., last 24 hours) - will be handled by JS calling /generate_plots_by_hours
+    wind_speed_plot = "" # Placeholder
+    wind_dir_plot = "" # Placeholder
+    high_speed_plot = "" # Placeholder
 
     return f"""
     <html>
         <head>
             <title>Jericho Wind Log</title>
-            <style>
-                body {{ font-family: sans-serif; margin: 20px; }}
-                .controls {{ margin-bottom: 20px; }}
-                .plot-container {{ display: flex; flex-wrap: wrap; justify-content: space-around; }}
-                .plot-container div {{ flex: 1; min-width: 45%; max-width: 48%; margin: 10px 0; box-sizing: border-box; }}
-                .plot-container img {{ width: 100%; height: auto; border: 1px solid #ccc; }}
-            </style>
+            <link rel="stylesheet" href="/static/style.css">
             <script>
-                async function updatePlots() {{
-                    const startDate = document.getElementById('startDate').value;
-                    const startTime = document.getElementById('startTime').value;
-                    const endDate = document.getElementById('endDate').value;
-                    const endTime = document.getElementById('endTime').value;
+                async function updatePlots(hours = null) {{
+                    let plotResponse;
+                    if (hours !== null) {{
+                        plotResponse = await fetch(`/generate_plots_by_hours?hours=${{hours}}`);
+                    }} else {{
+                        const startDate = document.getElementById('startDate').value;
+                        const startTime = document.getElementById('startTime').value;
+                        const endDate = document.getElementById('endDate').value;
+                        const endTime = document.getElementById('endTime').value;
 
-                    const startDateTime = startDate + 'T' + startTime + ':00';
-                    const endDateTime = endDate + 'T' + endTime + ':00';
-
-                    const plotResponse = await fetch(`/generate_plots?start_date=${{startDateTime}}&end_date=${{endDateTime}}`);
+                        const startDateTime = startDate + 'T' + startTime + ':00';
+                        const endDateTime = endDate + 'T' + endTime + ':00';
+                        plotResponse = await fetch(`/generate_plots?start_date=${{startDateTime}}&end_date=${{endDateTime}}`);
+                    }}
+                    
                     const plotData = await plotResponse.json();
 
                     document.getElementById('windSpeedPlot').src = `data:image/png;base64,${{plotData.wind_speed_plot}}`;
                     document.getElementById('windDirPlot').src = `data:image/png;base64,${{plotData.wind_dir_plot}}`;
                     document.getElementById('highSpeedPlot').src = `data:image/png;base64,${{plotData.high_speed_plot}}`;
-                }}
 
-                function setTimeRange(hours) {{
-                    const now = new Date();
-                    const past = new Date(now.getTime() - hours * 60 * 60 * 1000);
-
-                    // Format for input type="date" (YYYY-MM-DD)
-                    const formatDate = (date) => date.toLocaleDateString('en-CA', {{ year: 'numeric', month: '2-digit', day: '2-digit' }}).replace(/\//g, '-');
-                    // Format for input type="time" (HH:MM)
-                    const formatTime = (date) => date.toLocaleTimeString('en-CA', {{ hour: '2-digit', minute: '2-digit', hour12: false }});
-
-                    document.getElementById('startDate').value = formatDate(past);
-                    document.getElementById('startTime').value = formatTime(past);
-                    document.getElementById('endDate').value = formatDate(now);
-                    document.getElementById('endTime').value = formatTime(now);
-                    updatePlots();
+                    // Update date/time input fields based on the actual range used by the backend
+                    document.getElementById('startDate').value = plotData.start_date.substring(0, 10);
+                    document.getElementById('startTime').value = plotData.start_date.substring(11, 16);
+                    document.getElementById('endDate').value = plotData.end_date.substring(0, 10);
+                    document.getElementById('endTime').value = plotData.end_date.substring(11, 16);
                 }}
 
                 window.onload = function() {{
-                    setTimeRange(24); // Default to last 24 hours on load
+                    updatePlots(24); // Default to last 24 hours on load
 
-                    document.getElementById('updateButton').addEventListener('click', updatePlots);
-                    document.getElementById('last48hButton').addEventListener('click', () => setTimeRange(48));
-                    document.getElementById('last24hButton').addEventListener('click', () => setTimeRange(24));
-                    document.getElementById('last12hButton').addEventListener('click', () => setTimeRange(12));
+                    document.getElementById('updateButton').addEventListener('click', () => updatePlots());
+                    document.getElementById('last48hButton').addEventListener('click', () => updatePlots(48));
+                    document.getElementById('last24hButton').addEventListener('click', () => updatePlots(24));
+                    document.getElementById('last12hButton').addEventListener('click', () => updatePlots(12));
                 }};
             </script>
         </head>
@@ -115,15 +101,15 @@ async def get_root():
             <div class="plot-container">
                 <div>
                     <h2>Wind Speed</h2>
-                    <img id="windSpeedPlot" src="data:image/png;base64,{wind_speed_plot}" alt="Wind Speed Plot">
+                    <img id="windSpeedPlot" src="" alt="Wind Speed Plot">
                 </div>
                 <div>
                     <h2>Wind Direction</h2>
-                    <img id="windDirPlot" src="data:image/png;base64,{wind_dir_plot}" alt="Wind Direction Plot">
+                    <img id="windDirPlot" src="" alt="Wind Direction Plot">
                 </div>
                 <div>
                     <h2>High Speed</h2>
-                    <img id="highSpeedPlot" src="data:image/png;base64,{high_speed_plot}" alt="High Speed Plot">
+                    <img id="highSpeedPlot" src="" alt="High Speed Plot">
                 </div>
             </div>
         </body>
@@ -200,4 +186,24 @@ async def generate_plots_endpoint(start_date: str = None, end_date: str = None):
         "wind_speed_plot": wind_speed_plot,
         "wind_dir_plot": wind_dir_plot,
         "high_speed_plot": high_speed_plot
+    }
+
+@app.get("/generate_plots_by_hours")
+async def generate_plots_by_hours_endpoint(hours: int):
+    end_time = datetime.now()
+    start_time = end_time - timedelta(hours=hours)
+
+    df = get_weather_data()
+    df_filtered = df.loc[start_time:end_time]
+
+    wind_speed_plot = generate_plot(df_filtered, 'wind_speed', 'Wind Speed (knots)')
+    wind_dir_plot = generate_plot(df_filtered, 'wind_dir_degrees', 'Wind Direction (Degrees)')
+    high_speed_plot = generate_plot(df_filtered, 'high_speed', 'High Speed (knots)')
+
+    return {
+        "wind_speed_plot": wind_speed_plot,
+        "wind_dir_plot": wind_dir_plot,
+        "high_speed_plot": high_speed_plot,
+        "start_date": start_time.isoformat(timespec='minutes'),
+        "end_date": end_time.isoformat(timespec='minutes')
     }
